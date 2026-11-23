@@ -149,6 +149,9 @@ watch(
         <option value="ds4">{{ $t('config.gamepad_ds4') }}</option>
         <option v-if="!vigembusOnly" value="ds5">{{ $t("config.gamepad_ds5") }}</option>
         <option v-if="!vigembusOnly" value="switch">{{ $t("config.gamepad_switch") }}</option>
+        <option v-if="!vigembusOnly" value="joycon_pair">{{ $t("config.gamepad_joycon_pair") }}</option>
+        <option v-if="!vigembusOnly" value="joycon_left">{{ $t("config.gamepad_joycon_left") }}</option>
+        <option v-if="!vigembusOnly" value="joycon_right">{{ $t("config.gamepad_joycon_right") }}</option>
       </select>
       <div class="form-text">{{ $t('config.gamepad_desc') }}</div>
     </div>

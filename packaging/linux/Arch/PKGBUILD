@@ -86,7 +86,8 @@ optdepends=(
 provides=()
 conflicts=()
 
-source=("$pkgname::git+@GITHUB_CLONE_URL@#commit=${_commit}")
+# Use local source (building from existing repo)
+source=("$pkgname::git+file:///home/zoio/Projetos/Sunshine#commit=${_commit}")
 sha256sums=('SKIP')
 
 # Options Handling
@@ -121,7 +122,7 @@ fi
 
 prepare() {
     cd "$pkgname"
-    git submodule update --recursive --init --depth 1
+    git submodule update --recursive --init
 }
 
 build() {

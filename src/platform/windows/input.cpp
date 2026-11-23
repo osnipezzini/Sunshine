@@ -690,6 +690,21 @@ namespace platf {
     } else if (metadata.type == LI_CTYPE_PS) {
       BOOST_LOG(info) << "Gamepad " << id.globalIndex << " will be DualShock 4 controller (auto-selected by client-reported type)"sv;
       selectedGamepadType = DualShock4Wired;
+    } else if (metadata.type == LI_CTYPE_NINTENDO_PRO) {
+      BOOST_LOG(info) << "Gamepad " << id.globalIndex << " will be Xbox 360 controller (auto-selected by client-reported type: Nintendo Switch Pro)"sv;
+      selectedGamepadType = Xbox360Wired;
+    } else if (metadata.type == LI_CTYPE_NINTENDO_JOYCON_PAIR) {
+      BOOST_LOG(info) << "Gamepad " << id.globalIndex << " will be Xbox 360 controller (auto-selected by client-reported type: Nintendo Joy-Con Pair)"sv;
+      selectedGamepadType = Xbox360Wired;
+    } else if (metadata.type == LI_CTYPE_NINTENDO_JOYCON_LEFT) {
+      BOOST_LOG(info) << "Gamepad " << id.globalIndex << " will be Xbox 360 controller (auto-selected by client-reported type: Nintendo Joy-Con Left)"sv;
+      selectedGamepadType = Xbox360Wired;
+    } else if (metadata.type == LI_CTYPE_NINTENDO_JOYCON_RIGHT) {
+      BOOST_LOG(info) << "Gamepad " << id.globalIndex << " will be Xbox 360 controller (auto-selected by client-reported type: Nintendo Joy-Con Right)"sv;
+      selectedGamepadType = Xbox360Wired;
+    } else if (metadata.type == LI_CTYPE_NINTENDO) {
+      BOOST_LOG(info) << "Gamepad " << id.globalIndex << " will be Xbox 360 controller (auto-selected by client-reported type: Nintendo)"sv;
+      selectedGamepadType = Xbox360Wired;
     } else if (metadata.type == LI_CTYPE_XBOX) {
       BOOST_LOG(info) << "Gamepad " << id.globalIndex << " will be Xbox 360 controller (auto-selected by client-reported type)"sv;
       selectedGamepadType = Xbox360Wired;

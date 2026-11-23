@@ -23,6 +23,7 @@
 
 // local includes
 #include "src/config.h"
+#include "src/input.h"
 #include "src/logging.h"
 #include "virtualhid_input.h"
 
@@ -75,6 +76,9 @@ namespace platf::virtualhid {
       gamepad_profile_t {"ds4", lvh::GamepadProfileKind::dualshock4, lvh::profiles::dualshock4},
       gamepad_profile_t {"ds5", lvh::GamepadProfileKind::dualsense, lvh::profiles::dualsense},
       gamepad_profile_t {"switch", lvh::GamepadProfileKind::switch_pro, lvh::profiles::switch_pro},
+      gamepad_profile_t {"joycon_pair", lvh::GamepadProfileKind::joycon_pair, lvh::profiles::joycon_pair},
+      gamepad_profile_t {"joycon_left", lvh::GamepadProfileKind::joycon_left, lvh::profiles::joycon_left},
+      gamepad_profile_t {"joycon_right", lvh::GamepadProfileKind::joycon_right, lvh::profiles::joycon_right},
     };
 
     void log_failure(std::string_view operation, const lvh::OperationStatus &status) {
@@ -179,6 +183,9 @@ namespace platf::virtualhid {
         case LI_CTYPE_PS:
           return playstation;
         case LI_CTYPE_NINTENDO:
+        case LI_CTYPE_NINTENDO_JOYCON_PAIR:
+        case LI_CTYPE_NINTENDO_JOYCON_LEFT:
+        case LI_CTYPE_NINTENDO_JOYCON_RIGHT:
           return nintendo;
         case LI_CTYPE_UNKNOWN:
         default:
@@ -199,9 +206,27 @@ namespace platf::virtualhid {
         return profile_for_name(config::input.gamepad);
       }
 
+      BOOST_LOG(info) << "Client reported controller type: 0x"sv << std::hex << static_cast<int>(metadata.type) << std::dec << " capabilities: 0x"sv << std::hex << metadata.capabilities << std::dec;
+
       if (metadata.type == LI_CTYPE_PS) {
         BOOST_LOG(info) << "Gamepad will be DualSense controller (auto-selected by client-reported type)"sv;
         return profile_for_name("ds5"sv);
+      }
+      if (metadata.type == LI_CTYPE_NINTENDO_PRO) {
+        BOOST_LOG(info) << "Gamepad will be Nintendo Switch Pro controller (auto-selected by client-reported type)"sv;
+        return profile_for_name("switch"sv);
+      }
+      if (metadata.type == LI_CTYPE_NINTENDO_JOYCON_PAIR) {
+        BOOST_LOG(info) << "Gamepad will be Nintendo Switch Joy-Con pair (auto-selected by client-reported type)"sv;
+        return profile_for_name("joycon_pair"sv);
+      }
+      if (metadata.type == LI_CTYPE_NINTENDO_JOYCON_LEFT) {
+        BOOST_LOG(info) << "Gamepad will be Nintendo Switch Joy-Con Left (auto-selected by client-reported type)"sv;
+        return profile_for_name("joycon_left"sv);
+      }
+      if (metadata.type == LI_CTYPE_NINTENDO_JOYCON_RIGHT) {
+        BOOST_LOG(info) << "Gamepad will be Nintendo Switch Joy-Con Right (auto-selected by client-reported type)"sv;
+        return profile_for_name("joycon_right"sv);
       }
       if (metadata.type == LI_CTYPE_NINTENDO) {
         BOOST_LOG(info) << "Gamepad will be Nintendo Switch Pro controller (auto-selected by client-reported type)"sv;

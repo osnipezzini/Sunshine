@@ -39,6 +39,7 @@
 
 # build directories
 build/
+build-arch/
 cmake-*/
 /.dockle/
 /_site/

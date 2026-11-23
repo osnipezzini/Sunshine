@@ -14,14 +14,25 @@ do_udev_reload() {
   modprobe uhid || true
 }
 
+do_user_service_reload() {
+  local user_name
+  user_name="$(logname 2>/dev/null || echo "${SUDO_USER:-}")"
+  if [[ -n "${user_name}" && "${user_name}" != "root" ]]; then
+    runuser -u "${user_name}" -- systemctl --user daemon-reload 2>/dev/null || true
+    runuser -u "${user_name}" -- systemctl --user restart app-dev.lizardbyte.app.Sunshine.service 2>/dev/null || true
+  fi
+}
+
 post_install() {
   do_setcap
   do_udev_reload
   modprobe uhid
+  do_user_service_reload
 }
 
 post_upgrade() {
   do_setcap
   do_udev_reload
   modprobe uhid
+  do_user_service_reload
 }
