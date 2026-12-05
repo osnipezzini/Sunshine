@@ -80,6 +80,11 @@ CPMDeclarePackage(libvirtualhid
         # Windows compiles a source file from this submodule.
         GIT_SUBMODULES third-party/lizardbyte-common
         GIT_SUBMODULES_RECURSE FALSE
+        # Adds Joy-Con (L) and Joy-Con (R) profiles until they land upstream.
+        # The script skips the patch when a re-run finds it already applied.
+        PATCH_COMMAND "${CMAKE_COMMAND}"
+            "-DPATCH_FILE=${PATCH_DIRECTORY}/libvirtualhid-joycon.patch"
+            -P "${CMAKE_CURRENT_LIST_DIR}/cmake/scripts/apply_patch_once.cmake"
 )
 
 # moonlight-common-c

@@ -395,7 +395,7 @@ consent prompt for directory ACLs, so the Web UI shows setup steps for correctin
             @endcode</td>
     </tr>
     <tr>
-        <td rowspan="7">Choices</td>
+        <td rowspan="10">Choices</td>
         <td>generic</td>
         <td>Generic HID gamepad</td>
     </tr>
@@ -410,6 +410,18 @@ consent prompt for directory ACLs, so the Web UI shows setup steps for correctin
     <tr>
         <td>switch</td>
         <td>Switch Pro controller</td>
+    </tr>
+    <tr>
+        <td>joycon_pair</td>
+        <td>Joy-Con pair, created as separate Joy-Con (L) and Joy-Con (R) devices (Linux)</td>
+    </tr>
+    <tr>
+        <td>joycon_left</td>
+        <td>Joy-Con (L) (Linux)</td>
+    </tr>
+    <tr>
+        <td>joycon_right</td>
+        <td>Joy-Con (R) (Linux)</td>
     </tr>
     <tr>
         <td>x360</td>

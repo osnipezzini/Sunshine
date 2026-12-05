@@ -17,37 +17,6 @@
 #include "platform/common.h"
 #include "thread_safe.h"
 
-// Controller type constants (matching moonlight-common-c Limelight.h)
-// These are defined here to avoid depending on the moonlight-common-c version at compile time
-#ifndef LI_CTYPE_UNKNOWN
-#define LI_CTYPE_UNKNOWN  0x00
-#endif
-#ifndef LI_CTYPE_XBOX
-#define LI_CTYPE_XBOX     0x01
-#endif
-#ifndef LI_CTYPE_PS
-#define LI_CTYPE_PS       0x02
-#endif
-#ifndef LI_CTYPE_NINTENDO
-#define LI_CTYPE_NINTENDO 0x03
-#endif
-// Nintendo controller subtypes (for Switch Joy-Con variants)
-#ifndef LI_CTYPE_NINTENDO_PRO
-#define LI_CTYPE_NINTENDO_PRO          0x03 // Switch Pro Controller
-#endif
-#ifndef LI_CTYPE_NINTENDO_JOYCON_PAIR
-#define LI_CTYPE_NINTENDO_JOYCON_PAIR  0x04 // Joy-Con pair (left + right)
-#endif
-#ifndef LI_CTYPE_NINTENDO_JOYCON_LEFT
-#define LI_CTYPE_NINTENDO_JOYCON_LEFT  0x05 // Single left Joy-Con
-#endif
-#ifndef LI_CTYPE_NINTENDO_JOYCON_RIGHT
-#define LI_CTYPE_NINTENDO_JOYCON_RIGHT 0x06 // Single right Joy-Con
-#endif
-#ifndef LI_CTYPE_STEAM
-#define LI_CTYPE_STEAM    0x07 // Valve Steam Controller
-#endif
-
 namespace input {
   struct input_t;
 

@@ -573,6 +573,32 @@ TEST_F(InputGamepadSessionTest, ReplaysMotionAndRumbleAfterResumedControllerArri
   }
 }
 
+TEST_F(InputGamepadSessionTest, RecreatesRetainedGamepadWhenResumedClientChangesLayout) {
+  config::input.gamepad = "joycon_pair";
+  auto stream_input = input::alloc(std::make_shared<safe::mail_raw_t>(), "layout-change");
+  ASSERT_NE(stream_input, nullptr);
+  const auto active_devices = runtime().active_device_count();
+
+  const platf::gamepad_arrival_t full_pair {LI_CTYPE_NINTENDO, 0, platf::LEFT_BUTTON | platf::RIGHT_BUTTON};
+  const auto pair_id = input::testing::alloc_gamepad(stream_input, 0, full_pair);
+  ASSERT_GE(pair_id, 0);
+  EXPECT_EQ(runtime().active_device_count(), active_devices + 2);
+
+  // The same layout is only rebound.
+  EXPECT_EQ(input::testing::alloc_gamepad(stream_input, 0, full_pair), pair_id);
+  EXPECT_EQ(runtime().active_device_count(), active_devices + 2);
+
+  // A client that now sends the left half alone gets a single matching device.
+  const platf::gamepad_arrival_t left_half {LI_CTYPE_NINTENDO, 0, platf::LEFT_BUTTON};
+  const auto left_id = input::testing::alloc_gamepad(stream_input, 0, left_half);
+  ASSERT_GE(left_id, 0);
+  EXPECT_EQ(runtime().active_device_count(), active_devices + 1);
+  EXPECT_EQ(platf::virtualhid::gamepad_partner_adapter_for_testing(context(), left_id), nullptr);
+
+  input::terminate_gamepads("layout-change");
+  EXPECT_EQ(runtime().active_device_count(), active_devices);
+}
+
 TEST_F(InputGamepadSessionTest, ReportsMissingRetainedBackendOnArrival) {
   auto stream_input = input::alloc(std::make_shared<safe::mail_raw_t>(), "missing-retained-backend");
   const platf::gamepad_arrival_t metadata {LI_CTYPE_XBOX, 0, 0};

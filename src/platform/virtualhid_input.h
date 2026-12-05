@@ -204,6 +204,15 @@ namespace platf::virtualhid {
    * @return Allocated adapter, or `nullptr` when the slot is inactive.
    */
   lvh::GamepadStateAdapter *gamepad_adapter_for_testing(input_context_t &context, int nr);
+
+  /**
+   * @brief Return the partner adapter of a paired gamepad profile for unit testing.
+   *
+   * @param context Input context.
+   * @param nr Gamepad slot index.
+   * @return Partner adapter, or `nullptr` when the slot is inactive or not paired.
+   */
+  lvh::GamepadStateAdapter *gamepad_partner_adapter_for_testing(input_context_t &context, int nr);
 #endif
 
   /**

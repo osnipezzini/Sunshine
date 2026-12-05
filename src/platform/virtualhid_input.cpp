@@ -23,7 +23,6 @@
 
 // local includes
 #include "src/config.h"
-#include "src/input.h"
 #include "src/logging.h"
 #include "virtualhid_input.h"
 
@@ -35,6 +34,7 @@ namespace platf::virtualhid {
    */
   struct gamepad_context_t {
     std::unique_ptr<lvh::GamepadStateAdapter> adapter;  ///< State adapter for the virtual gamepad.
+    std::unique_ptr<lvh::GamepadStateAdapter> partner_adapter;  ///< Second device of a paired profile, such as Joy-Con (R).
     std::mutex feedback_mutex;  ///< Synchronizes feedback routing with session rebinding.
     feedback_queue_t feedback_queue;  ///< Feedback queue for client output events.
     std::array<std::optional<std::uint32_t>, 2> touch_ids;  ///< Client touch IDs assigned to libvirtualhid slots.
@@ -63,6 +63,7 @@ namespace platf::virtualhid {
       std::string_view name;  ///< Sunshine config value.
       lvh::GamepadProfileKind kind;  ///< libvirtualhid profile kind.
       lvh::DeviceProfile (*profile)();  ///< Profile factory.
+      lvh::DeviceProfile (*partner_profile)() = nullptr;  ///< Optional second device created with the first one.
     };
 
     /**
@@ -76,7 +77,7 @@ namespace platf::virtualhid {
       gamepad_profile_t {"ds4", lvh::GamepadProfileKind::dualshock4, lvh::profiles::dualshock4},
       gamepad_profile_t {"ds5", lvh::GamepadProfileKind::dualsense, lvh::profiles::dualsense},
       gamepad_profile_t {"switch", lvh::GamepadProfileKind::switch_pro, lvh::profiles::switch_pro},
-      gamepad_profile_t {"joycon_pair", lvh::GamepadProfileKind::joycon_pair, lvh::profiles::joycon_pair},
+      gamepad_profile_t {"joycon_pair", lvh::GamepadProfileKind::joycon_left, lvh::profiles::joycon_left, lvh::profiles::joycon_right},
       gamepad_profile_t {"joycon_left", lvh::GamepadProfileKind::joycon_left, lvh::profiles::joycon_left},
       gamepad_profile_t {"joycon_right", lvh::GamepadProfileKind::joycon_right, lvh::profiles::joycon_right},
     };
@@ -84,6 +85,20 @@ namespace platf::virtualhid {
     void log_failure(std::string_view operation, const lvh::OperationStatus &status) {
       if (!status.ok()) {
         BOOST_LOG(warning) << operation << ": "sv << status.message();
+      }
+    }
+
+    /**
+     * @brief Run an operation on every virtual device backing one gamepad.
+     *
+     * @param gamepad Gamepad whose primary and partner adapters are visited.
+     * @param operation Callback invoked with each adapter.
+     */
+    template<typename Operation>
+    void for_each_adapter(gamepad_context_t &gamepad, Operation &&operation) {
+      operation(*gamepad.adapter);
+      if (gamepad.partner_adapter) {
+        operation(*gamepad.partner_adapter);
       }
     }
 
@@ -183,9 +198,6 @@ namespace platf::virtualhid {
         case LI_CTYPE_PS:
           return playstation;
         case LI_CTYPE_NINTENDO:
-        case LI_CTYPE_NINTENDO_JOYCON_PAIR:
-        case LI_CTYPE_NINTENDO_JOYCON_LEFT:
-        case LI_CTYPE_NINTENDO_JOYCON_RIGHT:
           return nintendo;
         case LI_CTYPE_UNKNOWN:
         default:
@@ -201,34 +213,54 @@ namespace platf::virtualhid {
       return gamepad_profiles[3];  // Xbox Series.
     }
 
+    /**
+     * @brief Find the Joy-Con profile for a client that reports a single Joy-Con.
+     *
+     * A single Joy-Con, or one half of a pair split by the client, only advertises the
+     * shoulder button on its own side.
+     *
+     * @param metadata Controller metadata reported by the client.
+     * @return The Joy-Con (L) or Joy-Con (R) profile, or `nullptr` for any other controller.
+     */
+    const gamepad_profile_t *single_joycon_profile(const gamepad_arrival_t &metadata) {
+      if (metadata.type != LI_CTYPE_NINTENDO) {
+        return nullptr;
+      }
+
+      const bool has_left_shoulder = metadata.supportedButtons & LEFT_BUTTON;
+      const bool has_right_shoulder = metadata.supportedButtons & RIGHT_BUTTON;
+      if (has_left_shoulder == has_right_shoulder) {
+        return nullptr;
+      }
+
+      return &profile_for_name(has_left_shoulder ? "joycon_left"sv : "joycon_right"sv);
+    }
+
     const gamepad_profile_t &profile_for_metadata(const gamepad_arrival_t &metadata) {
+      if (config::input.gamepad == "joycon_pair"sv) {
+        // A client that splits the pair sends each half as its own controller, so
+        // every half gets its own device and motion instead of a duplicate pair.
+        if (const auto *single = single_joycon_profile(metadata)) {
+          BOOST_LOG(info) << "Gamepad will use the "sv << single->name << " profile (client sent one half of the Joy-Con pair)"sv;
+          return *single;
+        }
+      }
+
       if (config::input.gamepad != "auto"sv) {
         return profile_for_name(config::input.gamepad);
       }
 
-      BOOST_LOG(info) << "Client reported controller type: 0x"sv << std::hex << static_cast<int>(metadata.type) << std::dec << " capabilities: 0x"sv << std::hex << metadata.capabilities << std::dec;
+      BOOST_LOG(debug) << "Client reported controller type: 0x"sv << std::hex << static_cast<int>(metadata.type) << " capabilities: 0x"sv << metadata.capabilities << std::dec;
 
       if (metadata.type == LI_CTYPE_PS) {
         BOOST_LOG(info) << "Gamepad will be DualSense controller (auto-selected by client-reported type)"sv;
         return profile_for_name("ds5"sv);
       }
-      if (metadata.type == LI_CTYPE_NINTENDO_PRO) {
-        BOOST_LOG(info) << "Gamepad will be Nintendo Switch Pro controller (auto-selected by client-reported type)"sv;
-        return profile_for_name("switch"sv);
-      }
-      if (metadata.type == LI_CTYPE_NINTENDO_JOYCON_PAIR) {
-        BOOST_LOG(info) << "Gamepad will be Nintendo Switch Joy-Con pair (auto-selected by client-reported type)"sv;
-        return profile_for_name("joycon_pair"sv);
-      }
-      if (metadata.type == LI_CTYPE_NINTENDO_JOYCON_LEFT) {
-        BOOST_LOG(info) << "Gamepad will be Nintendo Switch Joy-Con Left (auto-selected by client-reported type)"sv;
-        return profile_for_name("joycon_left"sv);
-      }
-      if (metadata.type == LI_CTYPE_NINTENDO_JOYCON_RIGHT) {
-        BOOST_LOG(info) << "Gamepad will be Nintendo Switch Joy-Con Right (auto-selected by client-reported type)"sv;
-        return profile_for_name("joycon_right"sv);
-      }
       if (metadata.type == LI_CTYPE_NINTENDO) {
+        if (const auto *single = single_joycon_profile(metadata)) {
+          BOOST_LOG(info) << "Gamepad will use the "sv << single->name << " profile (auto-selected by client-reported buttons)"sv;
+          return *single;
+        }
         BOOST_LOG(info) << "Gamepad will be Nintendo Switch Pro controller (auto-selected by client-reported type)"sv;
         return profile_for_name("switch"sv);
       }
@@ -304,6 +336,26 @@ namespace platf::virtualhid {
       if (support.supports_touchpad && !(metadata.capabilities & LI_CCAP_TOUCHPAD)) {
         BOOST_LOG(warning) << "Gamepad "sv << global_index << " is emulating a touchpad-capable controller, but the client gamepad does not have a touchpad"sv;
       }
+    }
+
+    /**
+     * @brief Swap the face buttons of a state to the physical layout of a Joy-Con.
+     *
+     * Moonlight sends face buttons by position (Xbox layout) and a Joy-Con is held on
+     * its own, so the bottom button must land on the Joy-Con button in that position.
+     * The Switch HID report is labelled instead, which turns A/B and X/Y around.
+     *
+     * @param state State to modify.
+     */
+    void swap_face_buttons_for_joycon(lvh::GamepadState &state) {
+      using enum lvh::GamepadButton;
+
+      const bool a_pressed = state.buttons.test(a);
+      const bool x_pressed = state.buttons.test(x);
+      state.buttons.set(a, state.buttons.test(b));
+      state.buttons.set(b, a_pressed);
+      state.buttons.set(x, state.buttons.test(y));
+      state.buttons.set(y, x_pressed);
     }
 
     lvh::GamepadState make_gamepad_state(const gamepad_state_t &state, const lvh::GamepadProfileSupport &support) {
@@ -760,12 +812,33 @@ namespace platf::virtualhid {
 
     auto gamepad = std::make_shared<gamepad_context_t>();
     gamepad->adapter = std::move(created.adapter);
+
+    if (selection.partner_profile) {
+      auto partner_profile = selection.partner_profile();
+      partner_profile.name = std::format("Sunshine {}", partner_profile.name);
+      apply_target_seat(partner_profile);
+      BOOST_LOG(info) << "Gamepad "sv << id.globalIndex << " will also be "sv << partner_profile.name;
+
+      lvh::CreateGamepadOptions partner_options;
+      partner_options.profile = partner_profile;
+      partner_options.metadata = gamepad_metadata(id, metadata, partner_profile);
+      partner_options.metadata.stable_id += "-partner";
+      auto partner = lvh::GamepadStateAdapter::create(*context.runtime, partner_options);
+      if (!partner) {
+        log_failure("create libvirtualhid partner gamepad"sv, partner.status);
+        return -1;
+      }
+      gamepad->partner_adapter = std::move(partner.adapter);
+    }
+
     gamepad->feedback_queue = std::move(feedback_queue);
     gamepad->client_relative_index = id.clientRelativeIndex;
-    gamepad->adapter->set_output_callback([weak_gamepad = std::weak_ptr {gamepad}](const lvh::GamepadOutput &output) {
-      if (const auto gamepad = weak_gamepad.lock()) {
-        handle_output(gamepad, output);
-      }
+    for_each_adapter(*gamepad, [weak_gamepad = std::weak_ptr {gamepad}](lvh::GamepadStateAdapter &adapter) {
+      adapter.set_output_callback([weak_gamepad](const lvh::GamepadOutput &output) {
+        if (const auto gamepad = weak_gamepad.lock()) {
+          handle_output(gamepad, output);
+        }
+      });
     });
 
     const auto &support = gamepad->adapter->support();
@@ -810,6 +883,10 @@ namespace platf::virtualhid {
   lvh::GamepadStateAdapter *gamepad_adapter_for_testing(input_context_t &context, int nr) {
     return has_gamepad(context, nr) ? context.gamepads[nr]->adapter.get() : nullptr;
   }
+
+  lvh::GamepadStateAdapter *gamepad_partner_adapter_for_testing(input_context_t &context, int nr) {
+    return has_gamepad(context, nr) ? context.gamepads[nr]->partner_adapter.get() : nullptr;
+  }
 #endif
 
   void free_gamepad(input_context_t &context, int nr) {
@@ -823,14 +900,18 @@ namespace platf::virtualhid {
       return;
     }
 
-    auto &gamepad = context.gamepads[nr];
-    auto updated_state = make_gamepad_state(state, gamepad->adapter->support());
-    const auto &cached_state = gamepad->adapter->state();
-    updated_state.acceleration = cached_state.acceleration;
-    updated_state.gyroscope = cached_state.gyroscope;
-    updated_state.battery = cached_state.battery;
-    updated_state.touchpad_contacts = cached_state.touchpad_contacts;
-    log_failure("submit libvirtualhid gamepad state"sv, gamepad->adapter->set_state(updated_state));
+    for_each_adapter(*context.gamepads[nr], [&state](lvh::GamepadStateAdapter &adapter) {
+      auto updated_state = make_gamepad_state(state, adapter.support());
+      if (lvh::is_nintendo_switch_profile(adapter.gamepad()->profile().gamepad_kind) && adapter.gamepad()->profile().gamepad_kind != lvh::GamepadProfileKind::switch_pro) {
+        swap_face_buttons_for_joycon(updated_state);
+      }
+      const auto &cached_state = adapter.state();
+      updated_state.acceleration = cached_state.acceleration;
+      updated_state.gyroscope = cached_state.gyroscope;
+      updated_state.battery = cached_state.battery;
+      updated_state.touchpad_contacts = cached_state.touchpad_contacts;
+      log_failure("submit libvirtualhid gamepad state"sv, adapter.set_state(updated_state));
+    });
   }
 
   void gamepad_touch(input_context_t &context, const gamepad_touch_t &touch) {
@@ -892,17 +973,18 @@ namespace platf::virtualhid {
       return;
     }
 
-    auto &gamepad = context.gamepads[motion.id.globalIndex];
-    switch (motion.motionType) {
-      case LI_MOTION_TYPE_ACCEL:
-        log_failure("submit libvirtualhid gamepad acceleration"sv, gamepad->adapter->set_acceleration(lvh::Vector3 {motion.x, motion.y, motion.z}));
-        break;
-      case LI_MOTION_TYPE_GYRO:
-        log_failure("submit libvirtualhid gamepad gyroscope"sv, gamepad->adapter->set_gyroscope(lvh::Vector3 {motion.x, motion.y, motion.z}));
-        break;
-      default:
-        break;
-    }
+    for_each_adapter(*context.gamepads[motion.id.globalIndex], [&motion](lvh::GamepadStateAdapter &adapter) {
+      switch (motion.motionType) {
+        case LI_MOTION_TYPE_ACCEL:
+          log_failure("submit libvirtualhid gamepad acceleration"sv, adapter.set_acceleration(lvh::Vector3 {motion.x, motion.y, motion.z}));
+          break;
+        case LI_MOTION_TYPE_GYRO:
+          log_failure("submit libvirtualhid gamepad gyroscope"sv, adapter.set_gyroscope(lvh::Vector3 {motion.x, motion.y, motion.z}));
+          break;
+        default:
+          break;
+      }
+    });
   }
 
   void gamepad_battery(input_context_t &context, const gamepad_battery_t &battery) {
@@ -910,16 +992,20 @@ namespace platf::virtualhid {
       return;
     }
 
-    auto &gamepad = context.gamepads[battery.id.globalIndex];
+    auto &gamepad = *context.gamepads[battery.id.globalIndex];
     if (battery.state == LI_BATTERY_STATE_UNKNOWN || battery.state == LI_BATTERY_STATE_NOT_PRESENT) {
-      log_failure("clear libvirtualhid gamepad battery"sv, gamepad->adapter->clear_battery());
+      for_each_adapter(gamepad, [](lvh::GamepadStateAdapter &adapter) {
+        log_failure("clear libvirtualhid gamepad battery"sv, adapter.clear_battery());
+      });
       return;
     }
 
     lvh::GamepadBattery value;
     value.state = battery_state(battery.state);
     value.percentage = battery.percentage == LI_BATTERY_PERCENTAGE_UNKNOWN ? 100 : std::min<std::uint8_t>(battery.percentage, 100);
-    log_failure("submit libvirtualhid gamepad battery"sv, gamepad->adapter->set_battery(value));
+    for_each_adapter(gamepad, [&value](lvh::GamepadStateAdapter &adapter) {
+      log_failure("submit libvirtualhid gamepad battery"sv, adapter.set_battery(value));
+    });
   }
 
   void move_mouse(input_context_t &context, int delta_x, int delta_y) {

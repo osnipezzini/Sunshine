@@ -96,7 +96,10 @@ INSTANTIATE_TEST_SUITE_P(
     gamepad_capabilities_case_t {"xseries"sv, false, false},
     gamepad_capabilities_case_t {"ds4"sv, true, true},
     gamepad_capabilities_case_t {"ds5"sv, true, true},
-    gamepad_capabilities_case_t {"switch"sv, false, true}
+    gamepad_capabilities_case_t {"switch"sv, false, true},
+    gamepad_capabilities_case_t {"joycon_pair"sv, false, true},
+    gamepad_capabilities_case_t {"joycon_left"sv, false, true},
+    gamepad_capabilities_case_t {"joycon_right"sv, false, true}
   ),
   [](const ::testing::TestParamInfo<gamepad_capabilities_case_t> &info) {
     return std::string {info.param.gamepad};
@@ -146,6 +149,7 @@ namespace {
      * @param capabilities Client-reported capability flags.
      * @param global_index Global Sunshine gamepad slot.
      * @param client_index Client-relative gamepad index.
+     * @param supported_buttons Client-reported button mask.
      * @return Allocated adapter, or `nullptr` when allocation fails.
      */
     lvh::GamepadStateAdapter *allocate_gamepad(
@@ -153,11 +157,12 @@ namespace {
       std::uint8_t type = LI_CTYPE_UNKNOWN,
       std::uint16_t capabilities = 0,
       int global_index = 0,
-      std::uint8_t client_index = 3
+      std::uint8_t client_index = 3,
+      std::uint32_t supported_buttons = 0
     ) {
       config::input.gamepad = profile;
       const platf::gamepad_id_t id {global_index, client_index};
-      const platf::gamepad_arrival_t metadata {type, capabilities, 0};
+      const platf::gamepad_arrival_t metadata {type, capabilities, supported_buttons};
       if (platf::virtualhid::alloc_gamepad(*context_, id, metadata, feedback_queue_) != 0) {
         ADD_FAILURE() << "Failed to allocate fake gamepad profile " << profile;
         return nullptr;
@@ -208,6 +213,7 @@ namespace {
     std::uint8_t type;  ///< Client-reported controller type.
     std::uint16_t capabilities;  ///< Client-reported capability flags.
     lvh::GamepadProfileKind expected;  ///< Expected libvirtualhid profile.
+    std::uint32_t supported_buttons = 0;  ///< Client-reported button mask.
   };
 
   /**
@@ -344,7 +350,19 @@ TEST_F(VirtualHidDeviceTest, SelectsVigembusFallbackByBackendAndConfiguredProfil
 }
 
 TEST_F(VirtualHidDeviceTest, ReportsStaticAndRuntimeGamepadChoices) {
-  constexpr std::array expected_names {"auto"sv, "generic"sv, "x360"sv, "xone"sv, "xseries"sv, "ds4"sv, "ds5"sv, "switch"sv};
+  constexpr std::array expected_names {
+    "auto"sv,
+    "generic"sv,
+    "x360"sv,
+    "xone"sv,
+    "xseries"sv,
+    "ds4"sv,
+    "ds5"sv,
+    "switch"sv,
+    "joycon_pair"sv,
+    "joycon_left"sv,
+    "joycon_right"sv,
+  };
 
   const auto static_gamepads = platf::virtualhid::static_supported_gamepads();
   ASSERT_EQ(static_gamepads.size(), expected_names.size());
@@ -405,7 +423,7 @@ TEST_F(VirtualHidDeviceTest, BrokerCreatesAndUpdatesEveryGamepadProfileWhenLicen
     EXPECT_TRUE(gamepad.is_enabled) << gamepad.name;
   }
 
-  constexpr std::array profiles {"generic"sv, "x360"sv, "xone"sv, "xseries"sv, "ds4"sv, "ds5"sv, "switch"sv};
+  constexpr std::array profiles {"generic"sv, "x360"sv, "xone"sv, "xseries"sv, "ds4"sv, "ds5"sv, "switch"sv, "joycon_pair"sv, "joycon_left"sv, "joycon_right"sv};
   const platf::gamepad_id_t id {0, 0};
   const platf::gamepad_arrival_t metadata {LI_CTYPE_UNKNOWN, 0, 0};
   for (const auto profile : profiles) {
@@ -519,7 +537,7 @@ TEST_F(VirtualHidDeviceTest, AllocatesManualProfileAndTranslatesFullState) {
 
 TEST_P(VirtualHidAutoProfileTest, SelectsProfileFromClientMetadata) {
   const auto &test_case = GetParam();
-  auto *adapter = allocate_gamepad("auto"sv, test_case.type, test_case.capabilities);
+  auto *adapter = allocate_gamepad("auto"sv, test_case.type, test_case.capabilities, 0, 3, test_case.supported_buttons);
   ASSERT_NE(adapter, nullptr);
   ASSERT_NE(adapter->gamepad(), nullptr);
   EXPECT_EQ(adapter->gamepad()->profile().gamepad_kind, test_case.expected);
@@ -531,6 +549,9 @@ INSTANTIATE_TEST_SUITE_P(
   ::testing::Values(
     auto_profile_case_t {"PlayStation", LI_CTYPE_PS, 0, lvh::GamepadProfileKind::dualsense},
     auto_profile_case_t {"Nintendo", LI_CTYPE_NINTENDO, 0, lvh::GamepadProfileKind::switch_pro},
+    auto_profile_case_t {"NintendoBothShoulders", LI_CTYPE_NINTENDO, 0, lvh::GamepadProfileKind::switch_pro, platf::LEFT_BUTTON | platf::RIGHT_BUTTON},
+    auto_profile_case_t {"NintendoJoyConLeft", LI_CTYPE_NINTENDO, 0, lvh::GamepadProfileKind::joycon_left, platf::LEFT_BUTTON | platf::BACK},
+    auto_profile_case_t {"NintendoJoyConRight", LI_CTYPE_NINTENDO, 0, lvh::GamepadProfileKind::joycon_right, platf::RIGHT_BUTTON | platf::START},
     auto_profile_case_t {"Xbox", LI_CTYPE_XBOX, 0, lvh::GamepadProfileKind::xbox_series},
     auto_profile_case_t {"UnknownMotion", LI_CTYPE_UNKNOWN, LI_CCAP_ACCEL, lvh::GamepadProfileKind::dualsense},
     auto_profile_case_t {"UnknownTouchpad", LI_CTYPE_UNKNOWN, LI_CCAP_TOUCHPAD, lvh::GamepadProfileKind::dualsense},
@@ -554,6 +575,136 @@ TEST_F(VirtualHidDeviceTest, FallsBackForUnknownManualProfileAndRandomizesPlaySt
   const auto &stable_id = randomized->gamepad()->metadata().stable_id;
   EXPECT_EQ(stable_id.size(), 17);
   EXPECT_TRUE(stable_id.starts_with("02:00:"));
+}
+
+TEST_F(VirtualHidDeviceTest, SingleJoyConProfilesCreateOneDevice) {
+  const auto active_devices_before_gamepad = context()->runtime->active_device_count();
+  auto *left = allocate_gamepad("joycon_left"sv, LI_CTYPE_NINTENDO, LI_CCAP_ACCEL | LI_CCAP_GYRO, 0);
+  ASSERT_NE(left, nullptr);
+  EXPECT_EQ(left->gamepad()->profile().gamepad_kind, lvh::GamepadProfileKind::joycon_left);
+  EXPECT_EQ(left->gamepad()->profile().product_id, 0x2006);
+  EXPECT_EQ(platf::virtualhid::gamepad_partner_adapter_for_testing(*context(), 0), nullptr);
+
+  auto *right = allocate_gamepad("joycon_right"sv, LI_CTYPE_NINTENDO, LI_CCAP_ACCEL | LI_CCAP_GYRO, 1);
+  ASSERT_NE(right, nullptr);
+  EXPECT_EQ(right->gamepad()->profile().gamepad_kind, lvh::GamepadProfileKind::joycon_right);
+  EXPECT_EQ(right->gamepad()->profile().product_id, 0x2007);
+  EXPECT_EQ(context()->runtime->active_device_count(), active_devices_before_gamepad + 2);
+}
+
+TEST_F(VirtualHidDeviceTest, JoyConPairDrivesLeftAndRightDevices) {
+  using enum lvh::GamepadButton;
+
+  const auto active_devices_before_gamepad = context()->runtime->active_device_count();
+  auto *left = allocate_gamepad("joycon_pair"sv, LI_CTYPE_NINTENDO, LI_CCAP_ACCEL | LI_CCAP_GYRO | LI_CCAP_BATTERY_STATE, 0, 2);
+  ASSERT_NE(left, nullptr);
+  auto *right = platf::virtualhid::gamepad_partner_adapter_for_testing(*context(), 0);
+  ASSERT_NE(right, nullptr);
+  EXPECT_EQ(context()->runtime->active_device_count(), active_devices_before_gamepad + 2);
+  EXPECT_EQ(left->gamepad()->profile().gamepad_kind, lvh::GamepadProfileKind::joycon_left);
+  EXPECT_EQ(right->gamepad()->profile().gamepad_kind, lvh::GamepadProfileKind::joycon_right);
+  EXPECT_TRUE(left->gamepad()->profile().name.starts_with("Sunshine "));
+  EXPECT_TRUE(right->gamepad()->profile().name.starts_with("Sunshine "));
+  EXPECT_EQ(right->gamepad()->metadata().stable_id, left->gamepad()->metadata().stable_id + "-partner");
+
+  platf::virtualhid::gamepad_update(*context(), 0, {platf::A | platf::LEFT_BUTTON, 0, 0, 1000, 0, 0, 0});
+  for (auto *adapter : {left, right}) {
+    EXPECT_TRUE(adapter->state().buttons.test(b));
+    EXPECT_TRUE(adapter->state().buttons.test(left_shoulder));
+    EXPECT_GT(adapter->state().left_stick.x, 0.0F);
+  }
+
+  platf::virtualhid::gamepad_motion(*context(), {{0, 2}, LI_MOTION_TYPE_GYRO, 1.0F, 2.0F, 3.0F});
+  platf::virtualhid::gamepad_motion(*context(), {{0, 2}, LI_MOTION_TYPE_ACCEL, 4.0F, 5.0F, 6.0F});
+  for (auto *adapter : {left, right}) {
+    ASSERT_TRUE(adapter->state().gyroscope.has_value());
+    EXPECT_FLOAT_EQ(adapter->state().gyroscope->z, 3.0F);
+    ASSERT_TRUE(adapter->state().acceleration.has_value());
+    EXPECT_FLOAT_EQ(adapter->state().acceleration->x, 4.0F);
+  }
+
+  platf::virtualhid::gamepad_battery(*context(), {{0, 2}, LI_BATTERY_STATE_DISCHARGING, 40});
+  for (auto *adapter : {left, right}) {
+    ASSERT_TRUE(adapter->state().battery.has_value());
+    EXPECT_EQ(adapter->state().battery->percentage, 40);
+  }
+  platf::virtualhid::gamepad_battery(*context(), {{0, 2}, LI_BATTERY_STATE_UNKNOWN, 0});
+  for (auto *adapter : {left, right}) {
+    EXPECT_FALSE(adapter->state().battery.has_value());
+  }
+
+  ASSERT_TRUE(right->support().supports_rumble);
+  while (feedback_queue()->pop(0ms)) {
+    // Drop the motion-enable messages raised during allocation.
+  }
+  lvh::GamepadOutput rumble;
+  rumble.kind = lvh::GamepadOutputKind::rumble;
+  rumble.low_frequency_rumble = 0x1234;
+  rumble.high_frequency_rumble = 0x5678;
+  ASSERT_TRUE(right->dispatch_output(rumble).ok());
+  const auto feedback = feedback_queue()->pop(10ms);
+  ASSERT_TRUE(feedback);
+  EXPECT_EQ(feedback->type, platf::gamepad_feedback_e::rumble);
+  EXPECT_EQ(feedback->id, 2);
+  EXPECT_EQ(feedback->data.rumble.lowfreq, 0x1234);
+  EXPECT_EQ(feedback->data.rumble.highfreq, 0x5678);
+
+  platf::virtualhid::free_gamepad(*context(), 0);
+  EXPECT_EQ(context()->runtime->active_device_count(), active_devices_before_gamepad);
+}
+
+TEST_F(VirtualHidDeviceTest, JoyConPairSettingGivesEachSplitHalfItsOwnDeviceAndMotion) {
+  constexpr auto capabilities = LI_CCAP_ACCEL | LI_CCAP_GYRO;
+  const auto active_devices_before_gamepad = context()->runtime->active_device_count();
+  auto *left = allocate_gamepad("joycon_pair"sv, LI_CTYPE_NINTENDO, capabilities, 0, 0, platf::LEFT_BUTTON | platf::BACK);
+  ASSERT_NE(left, nullptr);
+  auto *right = allocate_gamepad("joycon_pair"sv, LI_CTYPE_NINTENDO, capabilities, 1, 1, platf::RIGHT_BUTTON | platf::START);
+  ASSERT_NE(right, nullptr);
+
+  EXPECT_EQ(context()->runtime->active_device_count(), active_devices_before_gamepad + 2);
+  EXPECT_EQ(platf::virtualhid::gamepad_partner_adapter_for_testing(*context(), 0), nullptr);
+  EXPECT_EQ(platf::virtualhid::gamepad_partner_adapter_for_testing(*context(), 1), nullptr);
+  EXPECT_EQ(left->gamepad()->profile().gamepad_kind, lvh::GamepadProfileKind::joycon_left);
+  EXPECT_EQ(right->gamepad()->profile().gamepad_kind, lvh::GamepadProfileKind::joycon_right);
+
+  platf::virtualhid::gamepad_motion(*context(), {{0, 0}, LI_MOTION_TYPE_GYRO, 1.0F, 2.0F, 3.0F});
+  platf::virtualhid::gamepad_motion(*context(), {{1, 1}, LI_MOTION_TYPE_GYRO, -4.0F, -5.0F, -6.0F});
+  ASSERT_TRUE(left->state().gyroscope.has_value());
+  ASSERT_TRUE(right->state().gyroscope.has_value());
+  EXPECT_FLOAT_EQ(left->state().gyroscope->z, 3.0F);
+  EXPECT_FLOAT_EQ(right->state().gyroscope->z, -6.0F);
+
+  platf::virtualhid::free_gamepad(*context(), 0);
+  platf::virtualhid::free_gamepad(*context(), 1);
+  EXPECT_EQ(context()->runtime->active_device_count(), active_devices_before_gamepad);
+}
+
+TEST_F(VirtualHidDeviceTest, JoyConsSwapFaceButtonsToTheirPhysicalPositions) {
+  using enum lvh::GamepadButton;
+
+  auto *joycon = allocate_gamepad("joycon_right"sv, LI_CTYPE_NINTENDO, 0, 0);
+  ASSERT_NE(joycon, nullptr);
+  platf::virtualhid::gamepad_update(*context(), 0, {platf::A | platf::X, 0, 0, 0, 0, 0, 0});
+  EXPECT_TRUE(joycon->state().buttons.test(b));
+  EXPECT_TRUE(joycon->state().buttons.test(y));
+  EXPECT_FALSE(joycon->state().buttons.test(a));
+  EXPECT_FALSE(joycon->state().buttons.test(x));
+  platf::virtualhid::gamepad_update(*context(), 0, {platf::B | platf::Y, 0, 0, 0, 0, 0, 0});
+  EXPECT_TRUE(joycon->state().buttons.test(a));
+  EXPECT_TRUE(joycon->state().buttons.test(x));
+
+  auto *pro = allocate_gamepad("switch"sv, LI_CTYPE_NINTENDO, 0, 1);
+  ASSERT_NE(pro, nullptr);
+  platf::virtualhid::gamepad_update(*context(), 1, {platf::A, 0, 0, 0, 0, 0, 0});
+  EXPECT_TRUE(pro->state().buttons.test(a));
+  EXPECT_FALSE(pro->state().buttons.test(b));
+}
+
+TEST_F(VirtualHidDeviceTest, JoyConPairSettingKeepsPairForFullController) {
+  auto *left = allocate_gamepad("joycon_pair"sv, LI_CTYPE_NINTENDO, 0, 0, 0, platf::LEFT_BUTTON | platf::RIGHT_BUTTON);
+  ASSERT_NE(left, nullptr);
+  EXPECT_EQ(left->gamepad()->profile().gamepad_kind, lvh::GamepadProfileKind::joycon_left);
+  EXPECT_NE(platf::virtualhid::gamepad_partner_adapter_for_testing(*context(), 0), nullptr);
 }
 
 TEST_F(VirtualHidDeviceTest, RoutesAndDeduplicatesGamepadFeedback) {

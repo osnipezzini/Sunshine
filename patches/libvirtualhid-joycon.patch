@@ -1,0 +1,363 @@
+diff --git a/src/core/gamepad_adapter.cpp b/src/core/gamepad_adapter.cpp
+index 9be266c..165a8ef 100644
+--- a/src/core/gamepad_adapter.cpp
++++ b/src/core/gamepad_adapter.cpp
+@@ -47,6 +47,8 @@ namespace lvh {
+         case xbox_series:
+         case dualsense:
+         case switch_pro:
++        case joycon_left:
++        case joycon_right:
+           return true;
+         case xbox_360:
+         case xbox_one:
+diff --git a/src/core/profiles.cpp b/src/core/profiles.cpp
+index 6b08624..7d5e48b 100644
+--- a/src/core/profiles.cpp
++++ b/src/core/profiles.cpp
+@@ -2046,6 +2046,15 @@ namespace lvh::profiles {
+       return profile;
+     }
+ 
++    DeviceProfile make_joycon_profile(GamepadProfileKind kind, std::uint16_t product_id, std::string name) {
++      auto profile = make_switch_pro_profile();
++      profile.gamepad_kind = kind;
++      profile.product_id = product_id;
++      profile.name = std::move(name);
++      profile.capabilities.supports_rgb_led = false;
++      return profile;
++    }
++
+     DeviceProfile make_simple_profile(DeviceType device_type, std::string name, std::uint16_t product_id) {
+       DeviceProfile profile;
+       profile.device_type = device_type;
+@@ -2134,6 +2143,14 @@ namespace lvh::profiles {
+     return make_switch_pro_profile();
+   }
+ 
++  DeviceProfile joycon_left() {
++    return make_joycon_profile(GamepadProfileKind::joycon_left, 0x2006, "(libvirtualhid) Joy-Con (L)");
++  }
++
++  DeviceProfile joycon_right() {
++    return make_joycon_profile(GamepadProfileKind::joycon_right, 0x2007, "(libvirtualhid) Joy-Con (R)");
++  }
++
+   DeviceProfile keyboard() {
+     return make_simple_profile(DeviceType::keyboard, "libvirtualhid Keyboard", 0x0002);
+   }
+@@ -2170,6 +2187,10 @@ namespace lvh::profiles {
+         return dualsense();
+       case GamepadProfileKind::switch_pro:
+         return switch_pro();
++      case GamepadProfileKind::joycon_left:
++        return joycon_left();
++      case GamepadProfileKind::joycon_right:
++        return joycon_right();
+     }
+ 
+     return std::nullopt;
+@@ -2184,6 +2205,8 @@ namespace lvh::profiles {
+       dualshock4(),
+       dualsense(),
+       switch_pro(),
++      joycon_left(),
++      joycon_right(),
+     };
+   }
+ 
+diff --git a/src/core/report.cpp b/src/core/report.cpp
+index 9ba47aa..e2936ce 100644
+--- a/src/core/report.cpp
++++ b/src/core/report.cpp
+@@ -1327,6 +1327,8 @@ namespace lvh::reports {
+         case dualsense:
+           return pack_dualsense_input_report(profile, state);
+         case switch_pro:
++        case joycon_left:
++        case joycon_right:
+           return pack_switch_pro_input_report(profile, state);
+         case generic:
+           return pack_standard_gamepad_input_report(profile, state);
+@@ -1390,7 +1392,7 @@ namespace lvh::reports {
+       }
+     }
+ 
+-    if (profile.gamepad_kind == GamepadProfileKind::switch_pro) {
++    if (is_nintendo_switch_profile(profile.gamepad_kind)) {
+       append_switch_pro_outputs(report, outputs);
+       if (!outputs.empty()) {
+         return outputs;
+diff --git a/src/include/libvirtualhid/profiles.hpp b/src/include/libvirtualhid/profiles.hpp
+index 4db46a9..6c710f6 100644
+--- a/src/include/libvirtualhid/profiles.hpp
++++ b/src/include/libvirtualhid/profiles.hpp
+@@ -104,6 +104,20 @@ namespace lvh::profiles {
+    */
+   DeviceProfile switch_pro();
+ 
++  /**
++   * @brief Create the Nintendo Switch Joy-Con (L)-compatible gamepad profile.
++   *
++   * @return Joy-Con (L)-compatible device profile.
++   */
++  DeviceProfile joycon_left();
++
++  /**
++   * @brief Create the Nintendo Switch Joy-Con (R)-compatible gamepad profile.
++   *
++   * @return Joy-Con (R)-compatible device profile.
++   */
++  DeviceProfile joycon_right();
++
+   /**
+    * @brief Create the generic keyboard profile.
+    *
+diff --git a/src/include/libvirtualhid/types.hpp b/src/include/libvirtualhid/types.hpp
+index 3cc6601..61056a9 100644
+--- a/src/include/libvirtualhid/types.hpp
++++ b/src/include/libvirtualhid/types.hpp
+@@ -258,8 +258,21 @@ namespace lvh {
+     dualsense,  ///< PlayStation DualSense-compatible profile.
+     switch_pro,  ///< Nintendo Switch Pro-compatible profile.
+     dualshock4,  ///< PlayStation DualShock 4-compatible profile.
++    joycon_left,  ///< Nintendo Switch Joy-Con (L)-compatible profile.
++    joycon_right,  ///< Nintendo Switch Joy-Con (R)-compatible profile.
+   };
+ 
++  /**
++   * @brief Report whether a gamepad profile speaks the Nintendo Switch HID protocol.
++   *
++   * @param kind Gamepad profile identifier.
++   * @return True for the Switch Pro and Joy-Con profiles.
++   */
++  constexpr bool is_nintendo_switch_profile(GamepadProfileKind kind) {
++    return kind == GamepadProfileKind::switch_pro || kind == GamepadProfileKind::joycon_left ||
++           kind == GamepadProfileKind::joycon_right;
++  }
++
+   /**
+    * @brief Optional behavior advertised by a gamepad profile.
+    */
+diff --git a/src/platform/linux/uhid_backend.cpp b/src/platform/linux/uhid_backend.cpp
+index 34d68e2..0dd3928 100644
+--- a/src/platform/linux/uhid_backend.cpp
++++ b/src/platform/linux/uhid_backend.cpp
+@@ -276,6 +276,8 @@ namespace lvh::detail {
+         case xbox_series:
+           return true;
+         case switch_pro:
++        case joycon_left:
++        case joycon_right:
+         case dualshock4:
+         case dualsense:
+ #if defined(__FreeBSD__)
+@@ -294,6 +296,8 @@ namespace lvh::detail {
+         using enum GamepadProfileKind;
+ 
+         case switch_pro:
++        case joycon_left:
++        case joycon_right:
+         case dualshock4:
+         case dualsense:
+         case xbox_one:
+@@ -358,6 +362,8 @@ namespace lvh::detail {
+ #endif
+           return KEY_RECORD;
+         case switch_pro:
++        case joycon_left:
++        case joycon_right:
+           return BTN_Z;
+         case xbox_360:
+         case xbox_one:
+@@ -409,7 +415,7 @@ namespace lvh::detail {
+       // parent in sysfs. UHID devices do not, so expose transports handled by
+       // HIDAPI through the Bluetooth HID enumeration path. Xbox transport
+       // profiles use the corresponding native Bluetooth identity and framing.
+-      if (profile.gamepad_kind == GamepadProfileKind::switch_pro || is_xbox_uhid_profile(profile.gamepad_kind)) {
++      if (is_nintendo_switch_profile(profile.gamepad_kind) || is_xbox_uhid_profile(profile.gamepad_kind)) {
+         return BUS_BLUETOOTH;
+       }
+       return to_uhid_bus(profile.bus_type);
+@@ -1438,7 +1444,7 @@ namespace lvh::detail {
+           }
+         }
+       }
+-      if (profile_kind == GamepadProfileKind::switch_pro) {
++      if (is_nintendo_switch_profile(profile_kind)) {
+         for (const auto button : {BTN_TL2, BTN_TR2}) {
+           if (const auto status = enable_evdev_code(device, EV_KEY, button, "gamepad trigger button"); !status.ok()) {
+             return status;
+@@ -1468,7 +1474,7 @@ namespace lvh::detail {
+         }
+       }
+ 
+-      if (profile_kind == GamepadProfileKind::switch_pro) {
++      if (is_nintendo_switch_profile(profile_kind)) {
+         return OperationStatus::success();
+       }
+ 
+@@ -2797,7 +2803,7 @@ namespace lvh::detail {
+         };
+ 
+         const auto &face_button_map =
+-          profile_kind_ == GamepadProfileKind::switch_pro ? switch_face_button_map : standard_face_button_map;
++          is_nintendo_switch_profile(profile_kind_) ? switch_face_button_map : standard_face_button_map;
+         if (const auto status = emit_button_map(buttons, face_button_map); !status.ok()) {
+           return status;
+         }
+@@ -2835,7 +2841,7 @@ namespace lvh::detail {
+           }
+         }
+ 
+-        if (profile_kind_ == GamepadProfileKind::switch_pro) {
++        if (is_nintendo_switch_profile(profile_kind_)) {
+           if (const auto status = emit_event(EV_KEY, BTN_TL2, state.left_trigger > 0.0F ? 1 : 0); !status.ok()) {
+             return status;
+           }
+@@ -3223,7 +3229,7 @@ namespace lvh::detail {
+           return status;
+         }
+ 
+-        if (is_playstation_profile(profile_.gamepad_kind) || profile_.gamepad_kind == GamepadProfileKind::switch_pro) {
++        if (is_playstation_profile(profile_.gamepad_kind) || is_nintendo_switch_profile(profile_.gamepad_kind)) {
+           periodic_reporter_ = std::jthread {[this](std::stop_token stop_token) {
+             periodic_report_loop(stop_token);
+           }};
+@@ -3450,7 +3456,7 @@ namespace lvh::detail {
+        */
+       void periodic_report_loop(std::stop_token stop_token) {
+         const auto interval = std::chrono::milliseconds {
+-          profile_.gamepad_kind == GamepadProfileKind::switch_pro ?
++          is_nintendo_switch_profile(profile_.gamepad_kind) ?
+             switch_pro_periodic_report_ms :
+             playstation_periodic_report_ms
+         };
+@@ -3476,11 +3482,15 @@ namespace lvh::detail {
+       }
+ 
+       void send_switch_pro_reply(const std::vector<std::uint8_t> &report) {
+-        if (profile_.gamepad_kind != GamepadProfileKind::switch_pro) {
++        if (!is_nintendo_switch_profile(profile_.gamepad_kind)) {
+           return;
+         }
+ 
+-        if (const auto reply = switch_pro_protocol::make_switch_pro_reply(report); reply.has_value()) {
++        const auto controller_type =
++          profile_.gamepad_kind == GamepadProfileKind::joycon_left  ? switch_pro_protocol::controller_type_joycon_left :
++          profile_.gamepad_kind == GamepadProfileKind::joycon_right ? switch_pro_protocol::controller_type_joycon_right :
++                                                                       switch_pro_protocol::controller_type_pro;
++        if (const auto reply = switch_pro_protocol::make_switch_pro_reply(report, std::nullopt, controller_type); reply.has_value()) {
+           static_cast<void>(write_input_report({reply->begin(), reply->end()}));
+         }
+       }
+diff --git a/src/platform/windows/control_protocol.hpp b/src/platform/windows/control_protocol.hpp
+index 23f488e..7a83050 100644
+--- a/src/platform/windows/control_protocol.hpp
++++ b/src/platform/windows/control_protocol.hpp
+@@ -111,6 +111,9 @@ namespace lvh::detail::windows {
+       case dualsense:
+         return LVH_WINDOWS_GAMEPAD_DUALSENSE;
+       case switch_pro:
++      case joycon_left:
++      case joycon_right:
++        // The Windows driver only implements the Switch Pro identity.
+         return LVH_WINDOWS_GAMEPAD_SWITCH_PRO;
+     }
+ 
+diff --git a/src/shared/switch_pro_protocol.hpp b/src/shared/switch_pro_protocol.hpp
+index 91e981c..51d6646 100644
+--- a/src/shared/switch_pro_protocol.hpp
++++ b/src/shared/switch_pro_protocol.hpp
+@@ -27,6 +27,23 @@ namespace lvh::detail::switch_pro_protocol {
+ 
+     inline constexpr std::array<std::uint8_t, 6> controller_mac {0x02, 0x00, 0x00, 0x00, 0x00, 0x01};
+ 
++    /**
++     * @brief MAC address reported for a controller type.
++     *
++     * Joy-Cons get their own address so hosts never mistake the two halves of a
++     * pair for one controller.
++     *
++     * @param controller_type Controller type advertised in device info replies.
++     * @return MAC address in the order used by device info replies.
++     */
++    constexpr std::array<std::uint8_t, 6> controller_mac_for(std::uint8_t controller_type) {
++      auto mac = controller_mac;
++      if (controller_type != 0x03U) {
++        mac[5] = static_cast<std::uint8_t>(0x10U | controller_type);
++      }
++      return mac;
++    }
++
+     inline constexpr std::array<std::uint8_t, 18> factory_stick_calibration {
+       0xFF,
+       0xF7,
+@@ -142,22 +159,38 @@ namespace lvh::detail::switch_pro_protocol {
+       copy_spi_data(reply, address, size, 0x6020U, factory_imu_calibration);
+     }
+ 
+-    inline void set_device_info_reply(SwitchProReport &reply) {
++    inline void set_device_info_reply(SwitchProReport &reply, std::uint8_t controller_type) {
+       constexpr auto data_offset = 15U;
+       reply[data_offset] = 0x04;
+       reply[data_offset + 1U] = 0x33;
+-      reply[data_offset + 2U] = 0x03;  // Pro Controller.
++      reply[data_offset + 2U] = controller_type;
+       reply[data_offset + 3U] = 0x02;
+-      std::ranges::copy(controller_mac, reply.begin() + static_cast<std::ptrdiff_t>(data_offset + 4U));
++      std::ranges::copy(controller_mac_for(controller_type), reply.begin() + static_cast<std::ptrdiff_t>(data_offset + 4U));
+       reply[data_offset + 10U] = 0x01;
+       reply[data_offset + 11U] = 0x01;
+     }
+ 
+   }  // namespace switch_pro_protocol_detail
+ 
++  /// Controller type reported for a Switch Pro Controller.
++  inline constexpr std::uint8_t controller_type_pro = 0x03;
++  /// Controller type reported for a Joy-Con (L).
++  inline constexpr std::uint8_t controller_type_joycon_left = 0x01;
++  /// Controller type reported for a Joy-Con (R).
++  inline constexpr std::uint8_t controller_type_joycon_right = 0x02;
++
++  /**
++   * @brief Build the reply to a Switch HID output report.
++   *
++   * @param output_report Output report written by the host.
++   * @param packet_timer Optional packet timer override.
++   * @param controller_type Controller type advertised in device info replies.
++   * @return Reply report, or empty when the output report needs no reply.
++   */
+   inline std::optional<SwitchProReport> make_switch_pro_reply(
+     std::span<const std::uint8_t> output_report,
+-    std::optional<std::uint8_t> packet_timer = std::nullopt
++    std::optional<std::uint8_t> packet_timer = std::nullopt,
++    std::uint8_t controller_type = controller_type_pro
+   ) {
+     if (output_report.empty()) {
+       return std::nullopt;
+@@ -172,12 +205,9 @@ namespace lvh::detail::switch_pro_protocol {
+       reply[0] = 0x81;
+       reply[1] = output_report[1];
+       if (output_report[1] == 0x01U) {
+-        reply[3] = 0x03;  // Pro Controller.
+-        std::copy(
+-          switch_pro_protocol_detail::controller_mac.rbegin(),
+-          switch_pro_protocol_detail::controller_mac.rend(),
+-          reply.begin() + 4
+-        );
++        reply[3] = controller_type;
++        const auto mac = switch_pro_protocol_detail::controller_mac_for(controller_type);
++        std::copy(mac.rbegin(), mac.rend(), reply.begin() + 4);
+       }
+       return reply;
+     }
+@@ -208,7 +238,7 @@ namespace lvh::detail::switch_pro_protocol {
+     if (subcommand == 0x10U) {
+       switch_pro_protocol_detail::set_spi_reply(reply, output_report);
+     } else if (subcommand == 0x02U) {
+-      switch_pro_protocol_detail::set_device_info_reply(reply);
++      switch_pro_protocol_detail::set_device_info_reply(reply, controller_type);
+     }
+     return reply;
+   }

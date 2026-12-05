@@ -260,6 +260,8 @@ namespace input {
 
     int id {-1};  ///< Global gamepad slot assigned to this client controller, or -1 when unassigned.
 
+    std::optional<platf::gamepad_arrival_t> arrival;  ///< Metadata from the client's arrival packet, when one created the device.
+
     // When emulating the HOME button, we may need to artificially release the back button.
     // Afterwards, the gamepad state on sunshine won't match the state on Moonlight.
     // To prevent Sunshine from sending erroneous input data to the active application,
@@ -410,6 +412,7 @@ namespace input {
         ::input::free_gamepad(platf_input, gamepad.id);
         gamepad.id = -1;
       }
+      gamepad.arrival.reset();
       gamepad.gamepad_state = {};
       gamepad.back_button_state = button_state_e::NONE;
     }
@@ -1392,15 +1395,28 @@ namespace input {
    * @param input Stream input state.
    * @param client_index Client-relative controller index.
    * @param arrival Client-reported controller metadata.
+   * @param announced Whether `arrival` came from an arrival packet rather than being a placeholder.
    * @return Assigned global gamepad slot, or -1 when allocation fails.
    */
-  int alloc_gamepad(std::shared_ptr<input_t> &input, int client_index, const platf::gamepad_arrival_t &arrival) {
+  int alloc_gamepad(std::shared_ptr<input_t> &input, int client_index, const platf::gamepad_arrival_t &arrival, bool announced) {
     if (client_index < 0 || client_index >= input->gamepads.size()) {
       BOOST_LOG(warning) << "ControllerNumber out of range ["sv << client_index << ']';
       return -1;
     }
 
     auto &gamepad = input->gamepads[client_index];
+    const auto layout_changed = [](const platf::gamepad_arrival_t &a, const platf::gamepad_arrival_t &b) {
+      return a.type != b.type || a.supportedButtons != b.supportedButtons;
+    };
+    if (gamepad.id >= 0 && announced && gamepad.arrival && layout_changed(*gamepad.arrival, arrival)) {
+      // A resumed client can present this slot as a different controller, for example
+      // after a Joy-Con pair is split in two, so the old virtual device no longer fits.
+      BOOST_LOG(info) << "Controller ["sv << client_index << "] changed layout, recreating its virtual gamepad"sv;
+      ::input::free_gamepad(platf_input, gamepad.id);
+      gamepad.id = -1;
+      gamepad.arrival.reset();
+    }
+
     if (gamepad.id >= 0) {
       // Resume-time motion requests can arrive before the client assigns this
       // controller slot. Replay them after its arrival, without recreating the
@@ -1424,6 +1440,9 @@ namespace input {
     }
 
     gamepad.id = id;
+    if (announced) {
+      gamepad.arrival = arrival;
+    }
     return id;
   }
 
@@ -1442,7 +1461,7 @@ namespace input {
       util::endian::little(packet->capabilities),
       util::endian::little(packet->supportedButtonFlags),
     };
-    static_cast<void>(alloc_gamepad(input, packet->controllerNumber, arrival));
+    static_cast<void>(alloc_gamepad(input, packet->controllerNumber, arrival, true));
   }
 
   /**
@@ -1698,13 +1717,14 @@ namespace input {
     // If this is an event for a new gamepad, create the gamepad now. Ideally, the client would
     // send a controller arrival instead of this but it's still supported for legacy clients.
     if ((packet->activeGamepadMask & (1 << packet->controllerNumber)) && gamepad.id < 0) {
-      if (alloc_gamepad(input, packet->controllerNumber, {}) < 0) {
+      if (alloc_gamepad(input, packet->controllerNumber, {}, false) < 0) {
         return;
       }
     } else if (!(packet->activeGamepadMask & (1 << packet->controllerNumber)) && gamepad.id >= 0) {
       // If this is the final event for a gamepad being removed, free the gamepad and return.
       ::input::free_gamepad(platf_input, gamepad.id);
       gamepad.id = -1;
+      gamepad.arrival.reset();
       return;
     }
 
@@ -2551,7 +2571,7 @@ namespace input {
     }
 
     int alloc_gamepad(std::shared_ptr<input_t> &input, std::uint8_t client_index, const platf::gamepad_arrival_t &metadata) {
-      return ::input::alloc_gamepad(input, client_index, metadata);
+      return ::input::alloc_gamepad(input, client_index, metadata, true);
     }
 
     int gamepad_id(const std::shared_ptr<input_t> &input, std::uint8_t client_index) {
